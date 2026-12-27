@@ -28,7 +28,7 @@ const works=[['Moonlight Sonata','Ludwig van Beethoven','Соната за пи�
 const genres=['Всички','Пиано','Оркестър','Камерна музика','Симфония','Вокална музика','Балет'];let genre='Всички',favorites=JSON.parse(localStorage.getItem('classica-favs')||'[]'),downloaded=JSON.parse(localStorage.getItem('classica-downloads')||'[]');
 const $=s=>document.querySelector(s);function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function composerCard(c){return `<div class="composer" data-composer="${esc(c[0])}"><div class="initial">${c[2]}</div><strong>${esc(c[0])}</strong><small>${c[1]}</small></div>`}
-function workCard(w){let fav=favorites.includes(w[0]);return `<article class="work"><div class="cover">♫</div><div class="workmeta"><strong>${esc(w[0])}</strong><small>${esc(w[1])}</small><small>${esc(w[2])} · ${esc(w[3])}</small></div><div class="actions"><button class="iconbtn" title="Любими" onclick="toggleFav('${encodeURIComponent(w[0])}')">${fav?'♥':'♡'}</button><button class="iconbtn" title="Потърси записи" onclick="searchArchive('${encodeURIComponent(w[0]+' '+w[1])}')">⌕</button></div></article>`}
+function workCard(w){let fav=favorites.includes(w[0]);return `<article class="work"><div class="cover">♫</div><div class="workmeta"><strong>${esc(w[0])}</strong><small>${esc(w[1])}</small><small>${esc(w[2])} · ${esc(w[3])}</small></div><div class="actions"><button class="iconbtn" title="Намери запис за слушане" aria-label="Намери запис за слушане" onclick="searchArchive('${encodeURIComponent(w[0])}')">▶</button><button class="iconbtn" title="Любими" onclick="toggleFav('${encodeURIComponent(w[0])}')">${fav?'♥':'♡'}</button></div></article>`}
 function render(){ $('#composerGrid').innerHTML=composers.slice(0,4).map(composerCard).join('');$('#allComposers').innerHTML=composers.map(composerCard).join('');$('#filters').innerHTML=genres.map(g=>`<button class="chip ${genre===g?'active':''}" onclick="setGenre('${g}')">${g}</button>`).join('');let list=works.filter(w=>(genre==='Всички'||w[3]===genre)&&w.join(' ').toLowerCase().includes($('#q').value.toLowerCase()));$('#workGrid').innerHTML=list.slice(0,6).map(workCard).join('')||'<div class="empty">Няма намерени произведения.</div>';$('#allWorks').innerHTML=list.map(workCard).join('')||'<div class="empty">Няма намерени произведения.</div>';$('#favoriteWorks').innerHTML=works.filter(w=>favorites.includes(w[0])).map(workCard).join('')||'<div class="empty">Все още нямаш любими произведения.</div>';$('#favCount').textContent=favorites.length;$('#downloadInfo').innerHTML=downloaded.length?downloaded.map(x=>`<div class="result"><div><strong>${esc(x.title)}</strong><br><small>${esc(x.license)}</small></div><a href="${esc(x.url)}" download>Изтегли отново</a></div>`).join(''):'Тук ще се показват записите, които си изтеглил. Изтеглянето е достъпно само за аудио с проверени разрешителни условия.';}
 function setGenre(g){genre=g;render()}function toggleFav(encoded){let n=decodeURIComponent(encoded);favorites=favorites.includes(n)?favorites.filter(x=>x!==n):[...favorites,n];localStorage.setItem('classica-favs',JSON.stringify(favorites));render()}
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===b));['home','composers','works','favorites','downloads','sourceSearch'].forEach(id=>$('#'+id).classList.toggle('hidden',id!==b.dataset.tab));});
@@ -43,15 +43,16 @@ async function searchArchive(encoded){
   ['home','composers','works','favorites','downloads'].forEach(id=>$('#'+id).classList.add('hidden'));
   document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('active'));
   $('#sourceSearch').scrollIntoView({behavior:'smooth'});
-  $('#apiStatus').textContent='Търсене в Internet Archive…';
+  $('#apiStatus').textContent='Търсим аудиозаписи в Internet Archive. Избери конкретен запис, за да го чуеш.';
   $('#results').innerHTML='';
   try{
-    const clauses=[];
-    if(title) clauses.push('title:"'+title.replace(/["\\]/g,' ')+'"');
-    if(composer) clauses.push('creator:"'+composer.replace(/["\\]/g,' ')+'"');
-    if(!clauses.length) clauses.push('title:"classical music"');
-    const query='mediatype:audio AND ('+clauses.join(' OR ')+')';
-    const u='https://archive.org/advancedsearch.php?q='+encodeURIComponent(query)+'&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&fl[]=licenseurl&rows=20&page=1&output=json';
+    const searchTitle=(title||raw).replace(/["\\]/g,' ').trim();
+    const query='mediatype:audio AND title:"'+searchTitle+'"';
+    const params=new URLSearchParams();
+    params.set('q',query);
+    ['identifier','title','creator','year','licenseurl'].forEach(field=>params.append('fl[]',field));
+    params.set('rows','30');params.set('page','1');params.set('output','json');params.append('sort[]','downloads desc');
+    const u='https://archive.org/advancedsearch.php?'+params.toString();
     const r=await fetch(u,{headers:{'Accept':'application/json'}});
     if(!r.ok) throw new Error('HTTP '+r.status);
     const data=await r.json();
@@ -69,9 +70,9 @@ async function searchArchive(encoded){
         if(mr.ok) meta=await mr.json();
       }catch(_){}
       if(!license) license=meta?.metadata?.licenseurl||meta?.metadata?.rights||'';
-      const allowed=/creativecommons\.org\/(publicdomain|licenses\/(by|by-sa)\/)/i.test(license)||/public domain/i.test(license);
+      const allowed=/creativecommons\.org\/(publicdomain|licenses\/(by|by-sa|by-nc|by-nc-sa|by-nd|by-nc-nd)\/)/i.test(license)||/public domain/i.test(license);
       const files=(meta?.files||[]).filter(f=>!f.private&&f.name&&!f.name.endsWith('_meta.xml')&&/^(VBR MP3|MP3|FLAC|Ogg Vorbis)$/i.test(f.format||''));
-      const file=files.find(f=>/flac/i.test(f.format||''))||files.find(f=>/mp3/i.test(f.format||''))||files[0];
+      const file=files.find(f=>/^(VBR MP3|MP3)$/i.test(f.format||''))||files.find(f=>/Ogg Vorbis/i.test(f.format||''))||files.find(f=>/FLAC/i.test(f.format||''))||files[0];
       const url=file?'https://archive.org/download/'+encodeURIComponent(d.identifier)+'/'+file.name.split('/').map(encodeURIComponent).join('/'):'';
       const licenseText=license||'Лицензът не е посочен';
       const row=document.createElement('div'); row.className='result';
@@ -88,7 +89,7 @@ async function searchArchive(encoded){
       row.append(info,actions); $('#results').append(row);
     }
   }catch(e){
-    $('#apiStatus').textContent='Не успяхме да заредим каталога автоматично ('+e.message+'). Това може да е ограничение на браузъра при отваряне на HTML файл директно.';
+    $('#apiStatus').textContent='Не успяхме да заредим каталога автоматично ('+e.message+'). Провери връзката и опитай отново.';
     $('#results').innerHTML=`<div class="empty">Отвори каталога директно и потърси "${esc(raw)}".<br><br><a target="_blank" rel="noopener" href="https://archive.org/search?query=${encodeURIComponent(raw)}&and%5B%5D=mediatype%3A%22audio%22">Търси в Internet Archive ↗</a></div>`;
   }
 }

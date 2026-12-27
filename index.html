@@ -71,13 +71,20 @@ async function searchArchive(encoded){
       }catch(_){}
       if(!license) license=meta?.metadata?.licenseurl||meta?.metadata?.rights||'';
       const allowed=/creativecommons\.org\/(publicdomain|licenses\/(by|by-sa|by-nc|by-nc-sa|by-nd|by-nc-nd)\/)/i.test(license)||/public domain/i.test(license);
-      const files=(meta?.files||[]).filter(f=>!f.private&&f.name&&!f.name.endsWith('_meta.xml')&&/^(VBR MP3|MP3|FLAC|Ogg Vorbis)$/i.test(f.format||''));
-      const file=files.find(f=>/^(VBR MP3|MP3)$/i.test(f.format||''))||files.find(f=>/Ogg Vorbis/i.test(f.format||''))||files.find(f=>/FLAC/i.test(f.format||''))||files[0];
+      // Never play the first audio file in an archive item: it may be a different track.
+      // A direct-play candidate must have a filename that independently matches the requested work.
+      const audioFiles=(meta?.files||[]).filter(f=>!f.private&&f.name&&!f.name.endsWith('_meta.xml')&&/^(VBR MP3|MP3|FLAC|Ogg Vorbis)$/i.test(f.format||''));
+      const normalizeMatch=s=>(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\.(mp3|flac|ogg|oga|wav)$/i,'').replace(/[^a-z0-9]+/g,' ').trim();
+      const wanted=normalizeMatch(title||raw).split(/\s+/).filter(Boolean);
+      const fileScore=f=>{const name=normalizeMatch((f.title||'')+' '+(f.name||''));const tokens=new Set(name.split(/\s+/));return wanted.length?wanted.filter(t=>tokens.has(t)).length/wanted.length:0;};
+      const ranked=audioFiles.map(f=>({file:f,score:fileScore(f)})).sort((a,b)=>b.score-a.score);
+      const best=ranked[0];
+      const file=best&&best.score>=0.6?best.file:null;
       const url=file?'https://archive.org/download/'+encodeURIComponent(d.identifier)+'/'+file.name.split('/').map(encodeURIComponent).join('/'):'';
       const licenseText=license||'Лицензът не е посочен';
       const row=document.createElement('div'); row.className='result';
       const info=document.createElement('div');
-      info.innerHTML=`<strong>${esc(d.title||d.identifier)}</strong><br><small>${esc(d.creator||'Неизвестен изпълнител')} · ${esc(d.year||'')}</small><br><small class="${allowed?'license':'badlicense'}">${allowed?'Лицензът изглежда позволява споделяне':'Правото за свободно изтегляне не е потвърдено'}: ${esc(licenseText)}</small><br><small>${file?esc(file.format):'Няма открит MP3/FLAC файл'}</small>`;
+      info.innerHTML=`<strong>${esc(d.title||d.identifier)}</strong><br><small>${esc(d.creator||'Неизвестен изпълнител')} · ${esc(d.year||'')}</small><br><small class="${allowed?'license':'badlicense'}">${allowed?'Лицензът изглежда позволява споделяне':'Правото за свободно изтегляне не е потвърдено'}: ${esc(licenseText)}</small><br><small>${file?esc(file.format):'Няма файл, чието име съвпада достатъчно с търсеното произведение — няма да пуснем съмнителен запис.'}</small>`;
       const actions=document.createElement('div'); actions.className='actions';
       const source=document.createElement('a'); source.href='https://archive.org/details/'+encodeURIComponent(d.identifier); source.target='_blank'; source.rel='noopener'; source.textContent='Източник ↗'; actions.append(source);
       if(allowed&&url){
